@@ -23,9 +23,7 @@ const (
 	testRoleID   = "1bfefb4e-e0b5-418b-a88f-73c46d2cc8e9"
 )
 
-// fakeGraph serves the Graph calls GetCredentialsForAuthenticatedApp makes for
-// an existing app. The service principal appears after consentAfter lookups;
-// a negative value means consent is never granted.
+// fakeGraph grants consent after consentAfter service principal lookups; negative never.
 type fakeGraph struct {
 	mu           sync.Mutex
 	consentAfter int

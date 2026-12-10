@@ -411,15 +411,11 @@ func (a *Azure) GetCredentialsForAuthenticatedApp(config provider.AppConfig) (ma
 			return nil, microerror.Maskf(requestFailedError, "Failed to create authenticated app: %s", PrintOdataError(err))
 		}
 		a.Log.Info(fmt.Sprintf("Created %s app %s for %s in microsoft ad tenant %s", a.Type, config.Name, a.Owner, a.TenantID))
-		if app.GetAppId() == nil {
-			return nil, microerror.Maskf(notFoundError, "Could not find client ID of app %s.", config.Name)
-		}
 		if err := a.requestAdminConsent(ctx, app, config.Name); err != nil {
 			return nil, microerror.Mask(err)
 		}
 	} else if err := a.checkAdminConsent(ctx, app, config.Name, false); IsAdminConsentMissing(err) {
 		// A rerun after a missed consent: ask again instead of failing.
-		a.Log.Info(err.Error())
 		if err := a.requestAdminConsent(ctx, app, config.Name); err != nil {
 			return nil, microerror.Mask(err)
 		}
@@ -433,9 +429,7 @@ func (a *Azure) GetCredentialsForAuthenticatedApp(config provider.AppConfig) (ma
 // openBrowser opens a URL in the user's browser. Tests replace it.
 var openBrowser = open.Start
 
-// requestAdminConsent logs how to grant admin consent, opens the consent URL and
-// waits for it. Only GetCredentialsForAuthenticatedApp calls it: setup and mctl
-// run it interactively, the operator pod never does.
+// requestAdminConsent shows and opens the consent URL, then waits; the operator pod never calls it.
 func (a *Azure) requestAdminConsent(ctx context.Context, app models.Applicationable, appName string) error {
 	if app.GetAppId() == nil {
 		return microerror.Maskf(notFoundError, "Could not find client ID of app %s.", appName)
@@ -507,7 +501,7 @@ func (a *Azure) waitForAdminConsent(ctx context.Context, app models.Applicationa
 				return err
 			}
 			return microerror.Maskf(adminConsentMissingError, "Admin consent for %s was not confirmed within %s (last check failed: %v); %s.",
-				appName, adminConsentTimeout, err, getAdminConsentHint(appName, appIDOf(app)))
+				appName, adminConsentTimeout, err, getAdminConsentHint(appName, *app.GetAppId()))
 		}
 		select {
 		case <-ctx.Done():

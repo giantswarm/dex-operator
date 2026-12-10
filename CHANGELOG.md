@@ -9,8 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Entra ID: setup asks for admin consent and waits for it when the `dex-operator-<installation>` app exists without consent, as on a rerun after a missed consent, instead of failing. The operator pod still never waits.
-- Entra ID: consent messages link the app's API permissions page in the Azure portal by app ID, which works when the tenant ID in the consent URL is masked.
+- Entra ID: on a rerun, setup asks for missing admin consent and waits instead of failing.
+- Entra ID: consent messages link the portal by app ID, so they work when the tenant ID is masked.
 
 ## [0.23.0] - 2026-11-26
 
