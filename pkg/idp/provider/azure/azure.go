@@ -414,21 +414,41 @@ func (a *Azure) GetCredentialsForAuthenticatedApp(config provider.AppConfig) (ma
 		if app.GetAppId() == nil {
 			return nil, microerror.Maskf(notFoundError, "Could not find client ID of app %s.", config.Name)
 		}
-		consentURL := getAdminConsentUrl(a.TenantID, *app.GetAppId())
-		a.Log.Info(fmt.Sprintf("Admin consent is needed for %s. Open %s, or %s.", config.Name, consentURL, getAdminConsentHint(config.Name)))
-		a.Log.Info("Please be aware that it can take a while for the app to become available. Wait a moment before logging in and granting consent.")
-		a.Log.Info("After you accept, Entra ID redirects to a page saying \"This is not the right page\". That is expected: close it, the consent is granted.")
-		if err := open.Start(consentURL); err != nil {
-			a.Log.Info(fmt.Sprintf("Could not open a browser (%v); open the URL above yourself.", err))
-		}
-		if err := a.waitForAdminConsent(ctx, app, config.Name); err != nil {
+		if err := a.requestAdminConsent(ctx, app, config.Name); err != nil {
 			return nil, microerror.Mask(err)
 		}
-	} else if err := a.checkAdminConsent(ctx, app, config.Name, false); err != nil {
+	} else if err := a.checkAdminConsent(ctx, app, config.Name, false); IsAdminConsentMissing(err) {
+		// A rerun after a missed consent: ask again instead of failing.
+		a.Log.Info(err.Error())
+		if err := a.requestAdminConsent(ctx, app, config.Name); err != nil {
+			return nil, microerror.Mask(err)
+		}
+	} else if err != nil {
 		return nil, microerror.Mask(err)
 	}
 
 	return a.credentialsForApp(ctx, app, config)
+}
+
+// openBrowser opens a URL in the user's browser. Tests replace it.
+var openBrowser = open.Start
+
+// requestAdminConsent logs how to grant admin consent, opens the consent URL and
+// waits for it. Only GetCredentialsForAuthenticatedApp calls it: setup and mctl
+// run it interactively, the operator pod never does.
+func (a *Azure) requestAdminConsent(ctx context.Context, app models.Applicationable, appName string) error {
+	if app.GetAppId() == nil {
+		return microerror.Maskf(notFoundError, "Could not find client ID of app %s.", appName)
+	}
+	appID := *app.GetAppId()
+	consentURL := getAdminConsentUrl(a.TenantID, appID)
+	a.Log.Info(fmt.Sprintf("Admin consent is needed for %s. Open %s, or %s.", appName, consentURL, getAdminConsentHint(appName, appID)))
+	a.Log.Info("Please be aware that it can take a while for the app to become available. Wait a moment before logging in and granting consent.")
+	a.Log.Info("After you accept, Entra ID redirects to a page saying \"This is not the right page\". That is expected: close it, the consent is granted.")
+	if err := openBrowser(consentURL); err != nil {
+		a.Log.Info(fmt.Sprintf("Could not open a browser (%v); open the URL above yourself.", err))
+	}
+	return a.waitForAdminConsent(ctx, app, appName)
 }
 
 // credentialsForApp adds a secret to app and returns the credentials for it.
@@ -487,7 +507,7 @@ func (a *Azure) waitForAdminConsent(ctx context.Context, app models.Applicationa
 				return err
 			}
 			return microerror.Maskf(adminConsentMissingError, "Admin consent for %s was not confirmed within %s (last check failed: %v); %s.",
-				appName, adminConsentTimeout, err, getAdminConsentHint(appName))
+				appName, adminConsentTimeout, err, getAdminConsentHint(appName, appIDOf(app)))
 		}
 		select {
 		case <-ctx.Done():
@@ -509,12 +529,13 @@ func (a *Azure) checkAdminConsent(ctx context.Context, app models.Applicationabl
 	if app.GetAppId() == nil {
 		return microerror.Maskf(notFoundError, "Could not find client ID of app %s.", appName)
 	}
-	sps, err := a.Client.ServicePrincipals().Get(ctx, GetServicePrincipalByAppIdRequestConfig(*app.GetAppId()))
+	appID := *app.GetAppId()
+	sps, err := a.Client.ServicePrincipals().Get(ctx, GetServicePrincipalByAppIdRequestConfig(appID))
 	if err != nil {
 		return microerror.Maskf(requestFailedError, "Failed to get service principal of app %s: %s", appName, PrintOdataError(err))
 	}
 	if len(sps.GetValue()) == 0 || sps.GetValue()[0].GetId() == nil {
-		return microerror.Maskf(adminConsentMissingError, "App %s has no service principal: admin consent was never granted; %s.", appName, getAdminConsentHint(appName))
+		return microerror.Maskf(adminConsentMissingError, "App %s has no service principal: admin consent was never granted; %s.", appName, getAdminConsentHint(appName, appID))
 	}
 	assignments, err := a.Client.ServicePrincipals().ByServicePrincipalId(*sps.GetValue()[0].GetId()).AppRoleAssignments().Get(ctx, nil)
 	if err != nil {
@@ -525,9 +546,9 @@ func (a *Azure) checkAdminConsent(ctx context.Context, app models.Applicationabl
 	case len(missing) == 0:
 		return nil
 	case requireAll || len(missing) == len(required):
-		return microerror.Maskf(adminConsentMissingError, "App %s lacks admin consent for application permissions %v; %s.", appName, missing, getAdminConsentHint(appName))
+		return microerror.Maskf(adminConsentMissingError, "App %s lacks admin consent for application permissions %v; %s.", appName, missing, getAdminConsentHint(appName, appID))
 	default:
-		a.Log.Info(fmt.Sprintf("App %s lacks admin consent for application permissions %v; %s.", appName, missing, getAdminConsentHint(appName)))
+		a.Log.Info(fmt.Sprintf("App %s lacks admin consent for application permissions %v; %s.", appName, missing, getAdminConsentHint(appName, appID)))
 		return nil
 	}
 }

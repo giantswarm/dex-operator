@@ -28,6 +28,11 @@ type GraphClient struct {
 }
 
 func NewGraphClient(auth absauth.AuthenticationProvider) (*GraphClient, error) {
+	return newGraphClient(auth, graphBaseURL)
+}
+
+// newGraphClient lets tests point the client at a fake Graph API.
+func newGraphClient(auth absauth.AuthenticationProvider, baseURL string) (*GraphClient, error) {
 	adapter, err := core.NewGraphRequestAdapterBase(auth, core.GraphClientOptions{})
 	if err != nil {
 		return nil, err
@@ -43,12 +48,12 @@ func NewGraphClient(auth absauth.AuthenticationProvider) (*GraphClient, error) {
 	abs.RegisterDefaultDeserializer(func() absser.ParseNodeFactory { return sertext.NewTextParseNodeFactory() })
 	abs.RegisterDefaultDeserializer(func() absser.ParseNodeFactory { return serform.NewFormParseNodeFactory() })
 
-	adapter.SetBaseUrl(graphBaseURL)
+	adapter.SetBaseUrl(baseURL)
 	adapter.EnableBackingStore(store.BackingStoreFactoryInstance)
 
 	return &GraphClient{
 		adapter:        adapter,
-		pathParameters: map[string]string{"baseurl": graphBaseURL},
+		pathParameters: map[string]string{"baseurl": baseURL},
 	}, nil
 }
 
