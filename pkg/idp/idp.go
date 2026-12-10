@@ -170,6 +170,10 @@ func (s *Service) Reconcile(ctx context.Context) error {
 	nn := s.target.GetNamespacedName()
 	secretName := key.GetDexConfigName(nn.Name)
 
+	// providersErr holds the providers that failed, returned once the rest of
+	// the configuration is stored.
+	var providersErr error
+
 	// For App CR targets, inject the secret reference into the target if not present.
 	// For HelmRelease targets the entry is declared in the Git-managed manifest upfront,
 	// so dex-operator must not touch spec.valuesFrom.
@@ -220,9 +224,18 @@ func (s *Service) Reconcile(ctx context.Context) error {
 		if err != nil {
 			return microerror.Mask(err)
 		}
+		// A provider may have failed while others changed their app, for
+		// example rotated a client secret. Store what succeeded first and
+		// return the error afterwards, so the reconcile is retried.
 		newConfig, err := s.CreateOrUpdateProviderApps(appConfig, ctx, oldConnectors)
-		if err != nil {
+		if err != nil && !IsProviderFailed(err) {
 			return microerror.Mask(err)
+		}
+		providersErr = err
+		if providersErr != nil {
+			if kept := keepUnclaimedConnectors(oldConfig, &newConfig, s.providers); len(kept) > 0 {
+				s.log.Info(fmt.Sprintf("Keeping connector(s) %v that no provider claims while a provider is failing. They are removed once all providers succeed.", kept))
+			}
 		}
 		for _, owner := range []*dex.DexOidcOwner{newConfig.Oidc.Giantswarm, newConfig.Oidc.Customer} {
 			if owner != nil {
@@ -254,6 +267,9 @@ func (s *Service) Reconcile(ctx context.Context) error {
 			return microerror.Mask(err)
 		}
 		s.log.Info("Added finalizer to default dex config secret.")
+	}
+	if providersErr != nil {
+		return microerror.Mask(providersErr)
 	}
 	return nil
 }
@@ -310,26 +326,47 @@ func (s *Service) ReconcileDelete(ctx context.Context) error {
 	return nil
 }
 
+// CreateOrUpdateProviderApps creates or updates the app of every provider and
+// returns the resulting dex config.
+//
+// A provider that fails does not stop the others. Its connector is taken over
+// from oldConnectors if one is stored there under its ID, and left out
+// otherwise. The returned config is then still valid, and the error matches
+// IsProviderFailed and wraps every provider's error. Any other error means the
+// config must not be used.
+//
+// Stored connectors that no provider claims are not part of the result.
+// Reconcile adds them back while a provider is failing.
 func (s *Service) CreateOrUpdateProviderApps(appConfig provider.AppConfig, ctx context.Context, oldConnectors map[string]dex.Connector) (dex.DexConfig, error) {
 	dexConfig := dex.DexConfig{}
 	customerOidcOwner := dex.DexOidcOwner{}
 	giantswarmOidcOwner := dex.DexOidcOwner{}
 	nn := s.target.GetNamespacedName()
+	// An unknown owner is a configuration error. Find it before any provider
+	// changes its app, as nothing would be stored afterwards.
 	for _, provider := range s.providers {
+		if owner := provider.GetOwner(); owner != key.OwnerGiantswarm && owner != key.OwnerCustomer {
+			return dexConfig, microerror.Maskf(invalidConfigError, "Owner %s is not known.", owner)
+		}
+	}
+	var failed []error
+	for _, provider := range s.providers {
+		connectors := &giantswarmOidcOwner.Connectors
+		if provider.GetOwner() == key.OwnerCustomer {
+			connectors = &customerOidcOwner.Connectors
+		}
 		// Create the app on the identity provider
-		providerApp, err := provider.CreateOrUpdateApp(appConfig, ctx, oldConnectors[provider.GetName()])
+		oldConnector, stored := oldConnectors[provider.GetName()]
+		providerApp, err := provider.CreateOrUpdateApp(appConfig, ctx, oldConnector)
 		if err != nil {
-			return dexConfig, err
+			failed = append(failed, fmt.Errorf("provider %s: %w", provider.GetName(), err))
+			if stored {
+				*connectors = append(*connectors, oldConnector)
+			}
+			continue
 		}
 		// Add connector configuration to config
-		switch provider.GetOwner() {
-		case key.OwnerGiantswarm:
-			giantswarmOidcOwner.Connectors = append(giantswarmOidcOwner.Connectors, providerApp.Connector)
-		case key.OwnerCustomer:
-			customerOidcOwner.Connectors = append(customerOidcOwner.Connectors, providerApp.Connector)
-		default:
-			return dexConfig, microerror.Maskf(invalidConfigError, "Owner %s is not known.", provider.GetOwner())
-		}
+		*connectors = append(*connectors, providerApp.Connector)
 		AppInfo.WithLabelValues(nn.Name, nn.Namespace, provider.GetOwner(), provider.GetType(), provider.GetName(), appConfig.Name).Set(float64(providerApp.SecretEndDateTime.Unix()))
 	}
 	if len(customerOidcOwner.Connectors) > 0 {
@@ -338,7 +375,41 @@ func (s *Service) CreateOrUpdateProviderApps(appConfig provider.AppConfig, ctx c
 	if len(giantswarmOidcOwner.Connectors) > 0 {
 		dexConfig.Oidc.Giantswarm = &giantswarmOidcOwner
 	}
+	if len(failed) > 0 {
+		return dexConfig, &providerFailedError{errs: failed}
+	}
 	return dexConfig, nil
+}
+
+// keepUnclaimedConnectors copies the stored connectors that no provider claims
+// into newConfig, under the owner they are stored for. Such a connector is
+// normally removed, but while a provider is failing it can be that provider's
+// connector under an earlier ID, and removing it would end its logins. It
+// returns the IDs of the connectors it kept.
+func keepUnclaimedConnectors(oldConfig dex.DexConfig, newConfig *dex.DexConfig, providers []provider.Provider) []string {
+	var kept []string
+	claimed := map[string]bool{}
+	for _, p := range providers {
+		claimed[p.GetName()] = true
+	}
+	keep := func(oldOwner *dex.DexOidcOwner, newOwner **dex.DexOidcOwner) {
+		if oldOwner == nil {
+			return
+		}
+		for _, connector := range oldOwner.Connectors {
+			if claimed[connector.ID] {
+				continue
+			}
+			if *newOwner == nil {
+				*newOwner = &dex.DexOidcOwner{}
+			}
+			(*newOwner).Connectors = append((*newOwner).Connectors, connector)
+			kept = append(kept, connector.ID)
+		}
+	}
+	keep(oldConfig.Oidc.Giantswarm, &newConfig.Oidc.Giantswarm)
+	keep(oldConfig.Oidc.Customer, &newConfig.Oidc.Customer)
+	return kept
 }
 
 func (s *Service) DeleteProviderApps(appName string, ctx context.Context) error {

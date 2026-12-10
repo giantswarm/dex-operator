@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A provider that fails no longer discards what the other providers did in the same reconcile. Their connectors are written to the dex config secret, no stored connector is removed while a provider is failing, and the reconcile still returns the error and is retried. Before, a rotated Entra ID client secret was lost when a later provider, such as GitHub, was unreachable, so dex kept a deleted secret and the operator rotated it again on every reconcile.
+- A provider with an unknown owner is rejected before any provider changes its app.
+
 ## [0.23.0] - 2026-11-26
 
 ### Fixed
