@@ -218,11 +218,19 @@ func getAdminConsentUrl(organization string, clientID string) string {
 		organization, clientID, url.QueryEscape(AdminConsentRedirectURI))
 }
 
-// getAdminConsentHint tells an admin how to grant consent without the URL, which
-// only works for apps that have AdminConsentRedirectURI registered.
-func getAdminConsentHint(appName string) string {
-	return fmt.Sprintf("grant it in the Azure portal: Entra ID > App registrations > %s > API permissions > Grant admin consent "+
-		"(needs Global Administrator or Privileged Role Administrator)", appName)
+// getAdminConsentHint links the portal without the tenant ID, which `op run` masks.
+func getAdminConsentHint(appName, appID string) string {
+	where := "Entra ID > App registrations > " + appName + " > API permissions"
+	if appID != "" {
+		where = getAppPermissionsPortalURL(appID)
+	}
+	return fmt.Sprintf("grant it in the Azure portal at %s > Grant admin consent "+
+		"(needs Global Administrator or Privileged Role Administrator)", where)
+}
+
+// getAppPermissionsPortalURL links to an app's API permissions blade without a tenant ID.
+func getAppPermissionsPortalURL(appID string) string {
+	return "https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationMenuBlade/~/CallAnAPI/appId/" + url.PathEscape(appID)
 }
 
 func GetServicePrincipalByAppIdRequestConfig(appID string) *serviceprincipals.ServicePrincipalsRequestBuilderGetRequestConfiguration {

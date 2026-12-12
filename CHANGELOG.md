@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Entra ID: on a rerun, setup asks for missing admin consent and waits instead of failing.
+- Entra ID: consent messages link the portal by app ID, so they work when the tenant ID is masked.
+
 ## [0.23.0] - 2026-11-26
 
 ### Fixed
