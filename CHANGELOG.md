@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.23.1] - 2026-12-14
+
 ### Fixed
 
 - Entra ID: on a rerun, setup asks for missing admin consent and waits instead of failing.
@@ -425,7 +427,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added azure active directory provider.
 - Added initial implementation of the dex operator.
 
-[Unreleased]: https://github.com/giantswarm/dex-operator/compare/v0.23.0...HEAD
+[Unreleased]: https://github.com/giantswarm/dex-operator/compare/v0.23.1...HEAD
+[0.23.1]: https://github.com/giantswarm/dex-operator/compare/v0.23.0...v0.23.1
 [0.23.0]: https://github.com/giantswarm/dex-operator/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/giantswarm/dex-operator/compare/v0.22.0-rc.1...v0.22.0
 [0.22.0-rc.1]: https://github.com/giantswarm/dex-operator/compare/v0.21.0...v0.22.0-rc.1
