@@ -358,13 +358,16 @@ func (s *Service) CreateOrUpdateProviderApps(appConfig provider.AppConfig, ctx c
 		// Create the app on the identity provider
 		oldConnector, stored := oldConnectors[provider.GetName()]
 		providerApp, err := provider.CreateOrUpdateApp(appConfig, ctx, oldConnector)
+		providerFailing := ProviderFailing.WithLabelValues(nn.Name, nn.Namespace, provider.GetOwner(), provider.GetType(), provider.GetName())
 		if err != nil {
+			providerFailing.Set(1)
 			failed = append(failed, fmt.Errorf("provider %s: %w", provider.GetName(), err))
 			if stored {
 				*connectors = append(*connectors, oldConnector)
 			}
 			continue
 		}
+		providerFailing.Set(0)
 		// Add connector configuration to config
 		*connectors = append(*connectors, providerApp.Connector)
 		AppInfo.WithLabelValues(nn.Name, nn.Namespace, provider.GetOwner(), provider.GetType(), provider.GetName(), appConfig.Name).Set(float64(providerApp.SecretEndDateTime.Unix()))
@@ -421,6 +424,7 @@ func (s *Service) DeleteProviderApps(appName string, ctx context.Context) error 
 		}
 		s.log.Info(fmt.Sprintf("Deleted app %s of type %s for %s.", provider.GetName(), provider.GetType(), provider.GetOwner()))
 		AppInfo.DeleteLabelValues(nn.Name, nn.Namespace, provider.GetOwner(), provider.GetType(), provider.GetName(), appName)
+		ProviderFailing.DeleteLabelValues(nn.Name, nn.Namespace, provider.GetOwner(), provider.GetType(), provider.GetName())
 	}
 	return nil
 }

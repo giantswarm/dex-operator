@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/giantswarm/apiextensions-application/api/v1alpha1"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -239,4 +240,49 @@ func newReconcileTestService(t *testing.T, app *v1alpha1.App, providers []provid
 		owner:                       app,
 		scheme:                      scheme,
 	}, fakeClient
+}
+
+// A failing provider no longer stops the reconcile from writing the others'
+// connectors, so its failure must show up somewhere an alert can see it.
+func TestReconcile_ProviderFailingMetric(t *testing.T) {
+	ctx := t.Context()
+	ProviderFailing.Reset()
+	t.Cleanup(ProviderFailing.Reset)
+
+	working := stubProvider{Provider: getExampleProvider(key.OwnerGiantswarm), connectorConfig: "clientSecret: fine"}
+	failing := stubProvider{Provider: getExampleProvider(key.OwnerCustomer), err: errors.New("identity provider unreachable")}
+	app := getExampleApp()
+	failingValue := func(p provider.Provider) float64 {
+		return testutil.ToFloat64(ProviderFailing.WithLabelValues(app.Name, app.Namespace, p.GetOwner(), p.GetType(), p.GetName()))
+	}
+
+	s, _ := newReconcileTestService(t, app, []provider.Provider{working, failing})
+	if err := s.Reconcile(ctx); err == nil {
+		t.Fatal("expected the failing provider's error")
+	}
+	if got := failingValue(failing); got != 1 {
+		t.Errorf("failing provider: expected 1, got %v", got)
+	}
+	if got := failingValue(working); got != 0 {
+		t.Errorf("working provider: expected 0, got %v", got)
+	}
+
+	// Once the provider recovers, the metric clears.
+	recovered := stubProvider{Provider: failing.Provider, connectorConfig: "clientSecret: back"}
+	s.providers = []provider.Provider{working, recovered}
+	if err := s.Reconcile(ctx); err != nil {
+		t.Fatalf("expected no error once all providers succeed, got %v", err)
+	}
+	if got := failingValue(recovered); got != 0 {
+		t.Errorf("recovered provider: expected 0, got %v", got)
+	}
+
+	// Deleting the apps removes the series, so a deleted app does not leave a
+	// stale value behind.
+	if err := s.DeleteProviderApps(app.Name, ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := testutil.CollectAndCount(ProviderFailing); n != 0 {
+		t.Errorf("expected no series after deleting the apps, got %d", n)
+	}
 }
