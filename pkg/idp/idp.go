@@ -234,7 +234,7 @@ func (s *Service) Reconcile(ctx context.Context) error {
 		providersErr = err
 		if providersErr != nil {
 			if kept := keepUnclaimedConnectors(oldConfig, &newConfig, s.providers); len(kept) > 0 {
-				s.log.Info(fmt.Sprintf("Keeping connector(s) %v that no provider claims while a provider is failing. They are removed once all providers succeed.", kept))
+				s.log.Info(fmt.Sprintf("Keeping connector(s) %v that don't belong to any provider due to one or more providers failing.", kept))
 			}
 		}
 		for _, owner := range []*dex.DexOidcOwner{newConfig.Oidc.Giantswarm, newConfig.Oidc.Customer} {
