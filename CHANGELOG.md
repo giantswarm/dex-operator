@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Metric `dex_operator_idp_provider_failing`, 1 while a provider's last reconcile failed and 0 once it succeeds, so a provider that keeps failing can be alerted on.
+
+### Fixed
+
+- A provider that fails no longer discards what the other providers did in the same reconcile. Their connectors are written to the dex config secret, no stored connector is removed while a provider is failing, and the reconcile still returns the error and is retried. Before, a rotated Entra ID client secret was lost when a later provider, such as GitHub, was unreachable, so dex kept a deleted secret and the operator rotated it again on every reconcile.
+- A provider with an unknown owner is rejected before any provider changes its app.
+
 ## [0.23.1] - 2026-12-14
 
 ### Fixed
