@@ -282,5 +282,5 @@ func NewProvider(config provider.ProviderConfig) (provider.Provider, error) {
 
 func init() {
 	// Register custom metrics with the global prometheus registry
-	metrics.Registry.MustRegister(idp.AppInfo)
+	metrics.Registry.MustRegister(idp.AppInfo, idp.ProviderFailing)
 }
