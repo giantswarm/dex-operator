@@ -19,7 +19,7 @@ import (
 	githubconnector "github.com/dexidp/dex/connector/github"
 	"github.com/giantswarm/microerror"
 	"github.com/go-logr/logr"
-	githubclient "github.com/google/go-github/v93/github"
+	githubclient "github.com/google/go-github/v94/github"
 	"github.com/skratchdot/open-golang/open"
 )
 

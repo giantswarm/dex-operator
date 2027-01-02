@@ -15,7 +15,7 @@ import (
 	"net/http"
 	"net/url"
 
-	githubclient "github.com/google/go-github/v93/github"
+	githubclient "github.com/google/go-github/v94/github"
 	"github.com/pkg/browser"
 )
 
